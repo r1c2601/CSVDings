@@ -1,0 +1,5 @@
+# CSVDings – Verwandte Repositories & Notizen
+# (Platzhalter – bei Bedarf eigene GitHub-URLs eintragen)
+CSVDings=https://github.com/<dein-user>/CSVDings.git
+DokuDings=https://github.com/<dein-user>/DokuDings.git
+CopyDings=https://github.com/<dein-user>/CopyDings.git
