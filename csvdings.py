@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import tkinter as tk
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -14,6 +15,11 @@ from typing import Any
 
 APP_NAME = "CSVDings"
 APP_VERSION = "v1.1"
+FOOTER_TEXT = "Designed by 🔨"
+ICON_FILENAME = "csvpiep.ico"
+SPLASH_IMAGE_FILENAME = "csvpiep.png"
+SPLASH_DURATION_MS = 3000
+DEFAULT_REPO_URL = "https://github.com/"
 
 DEFAULT_DELIMITER = ";"
 DEFAULT_ENCODING = "utf-8-sig"
@@ -21,6 +27,34 @@ DEFAULT_INCLUDE_HEADER = True
 
 DELIMITER_CHOICES = [";", ",", "\t"]
 ENCODING_CHOICES = ["utf-8-sig", "utf-8", "cp1252", "latin-1", "utf-16"]
+
+
+def resource_path(filename: str) -> Path:
+    """Findet gebündelte Ressourcen sowohl im Skript-Ordner als auch in der PyInstaller-EXE."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    candidate = base / filename
+    if candidate.exists():
+        return candidate
+    return Path(__file__).resolve().parent / filename
+
+
+def get_repo_url() -> str:
+    """Liest den ersten gültigen Repo-Link aus repositorys.txt (ohne Platzhalter), sonst GitHub."""
+    repo_file = resource_path("repositorys.txt")
+    if repo_file.exists():
+        try:
+            for line in repo_file.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if "=" in stripped:
+                    _, url = stripped.split("=", 1)
+                    url = url.strip()
+                    if url.startswith("http") and "<dein-user>" not in url:
+                        return url
+        except Exception:
+            pass
+    return DEFAULT_REPO_URL
 
 
 def get_app_data_dir() -> Path:
@@ -368,6 +402,20 @@ class CSVDingsApp(tk.Tk):
         self.geometry("1260x760")
         self.minsize(960, 580)
 
+        self._icon_path = resource_path(ICON_FILENAME)
+        self._splash_path = resource_path(SPLASH_IMAGE_FILENAME)
+        if self._icon_path.exists():
+            try:
+                self.iconbitmap(default=str(self._icon_path))
+            except Exception:
+                pass
+        if self._splash_path.exists():
+            try:
+                self._window_icon_img = tk.PhotoImage(file=str(self._splash_path))
+                self.iconphoto(True, self._window_icon_img)
+            except Exception:
+                self._window_icon_img = None
+
         self.store = TemplateStore(get_templates_json_path(), get_db_path())
         self.source_path: Path | None = None
         self.source_delimiter: str = DEFAULT_DELIMITER
@@ -377,6 +425,7 @@ class CSVDingsApp(tk.Tk):
         self.checked_indices: set[int] = set()
         self.filtered_indices: list[int] = []
         self.columns: list[ColumnSpec] = []
+        self._splash_img = None
 
         self.v_template = tk.StringVar()
         self.v_delimiter = tk.StringVar(value=DEFAULT_DELIMITER)
@@ -390,6 +439,92 @@ class CSVDingsApp(tk.Tk):
         self._build_ui()
         self._refresh_template_combo()
         self._update_deviation_borders()
+        self._show_splash_screen()
+
+    def _load_splash_photo(self) -> tk.PhotoImage | None:
+        """Lädt bevorzugt csvpiep.png für das Popup, sonst Fallback auf csvpiep.ico."""
+        candidates = [p for p in (self._splash_path, self._icon_path) if p.exists()]
+        for path in candidates:
+            try:
+                from PIL import Image, ImageTk  # type: ignore
+
+                img = Image.open(path).convert("RGBA")
+                img.thumbnail((190, 190), Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(img)
+            except Exception:
+                try:
+                    photo = tk.PhotoImage(file=str(path))
+                    while photo.width() > 220 or photo.height() > 220:
+                        photo = photo.subsample(2, 2)
+                    return photo
+                except Exception:
+                    continue
+        return None
+
+    def _show_splash_screen(self) -> None:
+        self.withdraw()
+        splash = tk.Toplevel(self)
+        splash.overrideredirect(True)
+        splash.attributes("-topmost", True)
+        splash.configure(bg="#ffffff", highlightthickness=1, highlightbackground="#cbd5e1")
+
+        w, h = 420, 380
+        sw = splash.winfo_screenwidth()
+        sh = splash.winfo_screenheight()
+        splash.geometry(f"{w}x{h}+{(sw - w) // 2}+{(sh - h) // 2}")
+
+        container = tk.Frame(splash, bg="#ffffff", padx=20, pady=18)
+        container.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            container,
+            text=f"{APP_NAME} {APP_VERSION}",
+            font=("Segoe UI", 16, "bold"),
+            fg="#1e3a8a",
+            bg="#ffffff",
+        ).pack(pady=(0, 10))
+
+        self._splash_img = self._load_splash_photo()
+        if self._splash_img is not None:
+            tk.Label(container, image=self._splash_img, bg="#ffffff").pack(pady=(4, 12))
+        else:
+            tk.Label(
+                container,
+                text="CSV",
+                font=("Segoe UI", 28, "bold"),
+                fg="#2563eb",
+                bg="#ffffff",
+            ).pack(pady=(24, 24))
+
+        tk.Label(
+            container,
+            text="Standalone CSV-Converter mit Vorlagenmanager",
+            font=("Segoe UI", 9),
+            fg="#475569",
+            bg="#ffffff",
+        ).pack(pady=(0, 10))
+
+        repo_url = get_repo_url()
+        link = tk.Label(
+            container,
+            text="→ Zu den *Dings-Repositories auf GitHub",
+            font=("Segoe UI", 9, "underline"),
+            fg="#2563eb",
+            bg="#ffffff",
+            cursor="hand2",
+        )
+        link.pack(pady=(0, 6))
+        link.bind("<Button-1>", lambda _e: webbrowser.open(repo_url))
+
+        def close_splash(_event: tk.Event | None = None) -> None:
+            if splash.winfo_exists():
+                splash.destroy()
+            self.deiconify()
+            self.lift()
+            self.focus_force()
+
+        splash.bind("<Button-1>", close_splash)
+        splash.after(SPLASH_DURATION_MS, close_splash)
 
     def _build_ui(self) -> None:
         top = ttk.Frame(self, padding=(10, 8, 10, 4))
@@ -504,8 +639,11 @@ class CSVDingsApp(tk.Tk):
         ttk.Label(bottom, textvariable=self.v_summary, font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
         ttk.Button(bottom, text="Exportieren…", command=self._export_csv).pack(side=tk.RIGHT)
 
-        status = ttk.Label(self, textvariable=self.v_status, padding=(10, 2, 10, 6), foreground="#4b5563")
-        status.pack(anchor=tk.W)
+        footer_bar = ttk.Frame(self, padding=(10, 2, 10, 6))
+        footer_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        ttk.Separator(footer_bar, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(footer_bar, textvariable=self.v_status, foreground="#4b5563").pack(side=tk.LEFT)
+        ttk.Label(footer_bar, text=FOOTER_TEXT, foreground="#555555").pack(side=tk.RIGHT)
 
     def _update_deviation_borders(self) -> None:
         delim = parse_delimiter_choice(self.v_delimiter.get())
