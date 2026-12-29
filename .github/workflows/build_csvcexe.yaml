@@ -28,8 +28,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: PyInstaller installieren
-        run: python -m pip install --upgrade pip pyinstaller
+      - name: PyInstaller & Pillow installieren
+        run: python -m pip install --upgrade pip pyinstaller pillow
 
       - name: Syntax-Check
         run: python -m py_compile csvdings.py
@@ -38,7 +38,17 @@ jobs:
         shell: pwsh
         run: |
           $modeFlag = if ("${{ inputs.console_mode }}" -eq "true") { "--console" } else { "--windowed" }
-          python -m PyInstaller --onefile $modeFlag --clean --noconfirm --name CSVDings csvdings.py
+          $extraArgs = @()
+          if (Test-Path "csvpiep.ico") {
+            $extraArgs += @("--icon=csvpiep.ico", "--add-data", "csvpiep.ico;.")
+          }
+          if (Test-Path "csvpiep.png") {
+            $extraArgs += @("--add-data", "csvpiep.png;.")
+          }
+          if (Test-Path "repositorys.txt") {
+            $extraArgs += @("--add-data", "repositorys.txt;.")
+          }
+          python -m PyInstaller --onefile $modeFlag --clean --noconfirm --name CSVDings @extraArgs csvdings.py
 
       - name: EXE als Artifact hochladen
         uses: actions/upload-artifact@v4
