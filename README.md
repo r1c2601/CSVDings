@@ -1,7 +1,11 @@
 # CSVDings v1.1
 
 Eigenständiger CSV-Converter als Single-File-EXE (`CSVDings.exe`, gebaut mit PyInstaller `--onefile`).
-Nur Python-Standardbibliothek (`tkinter`, `sqlite3`, `csv`, `json`) – keine externen Runtime-Pakete nötig.
+Nur Python-Standardbibliothek (`tkinter`, `sqlite3`, `csv`, `json`, `webbrowser`) + optional `pillow` für scharfes Splash-Logo.
+
+## Neu in diesem Paket
+- **EXE-Icon & Titelleisten-Icon:** Nutzt `csvpiep.ico` aus dem Repository-Root (wird per PyInstaller gebündelt).
+- **3-Sekunden-Startpopup (Splash Screen):** Zentriertes Fenster beim Start mit Logo, Titel und klickbarem Link zu den `*Dings`-Repositories (aus `repositorys.txt`).
 
 ## Funktionen
 - **CSV-Import mit Auto-Erkennung:** Trennzeichen (`;`, `,`, `	`) und Codierung (`utf-8-sig`, `utf-8`, `cp1252`, `latin-1`, `utf-16`), bereinigt überhängende Leerspalten.
