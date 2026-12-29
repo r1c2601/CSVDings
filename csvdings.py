@@ -128,18 +128,29 @@ class ColumnSpec:
     alias: str
     enabled: bool = True
     missing: bool = False
+    blank: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {"source": self.source, "alias": self.alias, "enabled": self.enabled}
+        payload: dict[str, Any] = {
+            "source": self.source,
+            "alias": self.alias,
+            "enabled": self.enabled,
+        }
+        if self.blank:
+            payload["blank"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ColumnSpec":
+        is_blank = bool(data.get("blank", False))
         src = str(data.get("source") or "")
+        alias = str(data.get("alias") or ("Leerspalte" if is_blank else src))
         return cls(
             source=src,
-            alias=str(data.get("alias") or src),
+            alias=alias,
             enabled=bool(data.get("enabled", True)),
             missing=False,
+            blank=is_blank,
         )
 
 
@@ -303,7 +314,7 @@ class TemplateStore:
         columns: list[ColumnSpec],
     ) -> None:
         now = datetime.datetime.now().isoformat(timespec="seconds")
-        cols_payload = [c.to_dict() for c in columns if not c.missing]
+        cols_payload = [c.to_dict() for c in columns if not c.missing or c.blank]
 
         conn = connect_db(self.db_path)
         try:
@@ -605,7 +616,8 @@ class CSVDingsApp(tk.Tk):
         ttk.Button(col_btns, text="↑ Hoch", command=lambda: self._move_column(-1)).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(col_btns, text="↓ Runter", command=lambda: self._move_column(1)).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Button(col_btns, text="Umbenennen…", command=self._rename_column).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(col_btns, text="An/Aus", command=self._toggle_column).pack(side=tk.LEFT)
+        ttk.Button(col_btns, text="An/Aus", command=self._toggle_column).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(col_btns, text="+ Leerspalte…", command=self._add_blank_column).pack(side=tk.LEFT)
 
         self.col_tree = ttk.Treeview(col_frame, columns=("use", "source", "alias"), show="headings", selectmode="browse")
         self.col_tree.heading("use", text="Export")
@@ -615,6 +627,7 @@ class CSVDingsApp(tk.Tk):
         self.col_tree.column("source", width=140, anchor=tk.W)
         self.col_tree.column("alias", width=155, anchor=tk.W)
         self.col_tree.tag_configure("missing", foreground="#b91c1c")
+        self.col_tree.tag_configure("blank", foreground="#6b7280")
         self.col_tree.pack(fill=tk.BOTH, expand=True)
         self.col_tree.bind("<Button-1>", self._on_col_tree_click)
         self.col_tree.bind("<Double-1>", lambda _e: self._rename_column())
@@ -745,7 +758,11 @@ class CSVDingsApp(tk.Tk):
     def _render_columns(self) -> None:
         self.col_tree.delete(*self.col_tree.get_children())
         for idx, col in enumerate(self.columns):
-            if col.missing:
+            if col.blank:
+                mark = "☑" if col.enabled else "☐"
+                src_label = "[Leerspalte]"
+                tags = ("blank",)
+            elif col.missing:
                 mark = "⚠"
                 src_label = f"{col.source} (fehlt)"
                 tags = ("missing",)
@@ -761,7 +778,7 @@ class CSVDingsApp(tk.Tk):
         row_id = self.col_tree.identify_row(event.y)
         if region == "cell" and col_id == "#1" and row_id:
             idx = int(row_id)
-            if not self.columns[idx].missing:
+            if not self.columns[idx].missing or self.columns[idx].blank:
                 self.columns[idx].enabled = not self.columns[idx].enabled
                 self._render_columns()
                 self.col_tree.selection_set(row_id)
@@ -771,6 +788,26 @@ class CSVDingsApp(tk.Tk):
     def _selected_col_index(self) -> int | None:
         sel = self.col_tree.selection()
         return int(sel[0]) if sel else None
+
+    def _add_blank_column(self) -> None:
+        idx = self._selected_col_index()
+        insert_pos = (idx + 1) if idx is not None else len(self.columns)
+        alias = simpledialog.askstring(
+            "Leerspalte hinzufügen",
+            "Export-Name für die Leerspalte (z. B. Bemerkung, Freigabe):",
+            initialvalue="Leerspalte",
+            parent=self,
+        )
+        if alias is None:
+            return
+        clean_alias = alias.strip() or "Leerspalte"
+        spec = ColumnSpec(source="", alias=clean_alias, enabled=True, missing=False, blank=True)
+        self.columns.insert(insert_pos, spec)
+        self._render_columns()
+        self.col_tree.selection_set(str(insert_pos))
+        self._rebuild_data_columns()
+        self._render_data_rows()
+        self.v_status.set(f"Leerspalte „{clean_alias}“ an Position {insert_pos + 1} eingefügt.")
 
     def _move_column(self, delta: int) -> None:
         idx = self._selected_col_index()
@@ -806,7 +843,7 @@ class CSVDingsApp(tk.Tk):
 
     def _toggle_column(self) -> None:
         idx = self._selected_col_index()
-        if idx is None or self.columns[idx].missing:
+        if idx is None or (self.columns[idx].missing and not self.columns[idx].blank):
             return
         self.columns[idx].enabled = not self.columns[idx].enabled
         self._render_columns()
@@ -815,15 +852,22 @@ class CSVDingsApp(tk.Tk):
         self._render_data_rows()
 
     def _rebuild_data_columns(self) -> None:
-        active_cols = [c for c in self.columns if c.enabled and not c.missing]
-        tree_cols = ["__mark__"] + [c.source for c in active_cols]
+        active_cols = [c for c in self.columns if c.enabled and (not c.missing or c.blank)]
+        keys = [
+            f"__blank_{i}" if c.blank else f"{c.source}__{i}"
+            for i, c in enumerate(active_cols)
+        ]
+        tree_cols = ["__mark__"] + keys
         self.data_tree["columns"] = tree_cols
         self.data_tree.heading("__mark__", text="Mark.")
         self.data_tree.column("__mark__", width=60, anchor=tk.CENTER, stretch=False)
-        for c in active_cols:
-            title = c.alias if c.alias == c.source else f"{c.alias} ({c.source})"
-            self.data_tree.heading(c.source, text=title)
-            self.data_tree.column(c.source, width=140, anchor=tk.W, stretch=False)
+        for key, c in zip(keys, active_cols):
+            if c.blank:
+                title = f"{c.alias} [leer]"
+            else:
+                title = c.alias if c.alias == c.source else f"{c.alias} ({c.source})"
+            self.data_tree.heading(key, text=title)
+            self.data_tree.column(key, width=140, anchor=tk.W, stretch=False)
 
     def _apply_filter(self) -> None:
         needle = self.v_search.get().strip().lower()
@@ -837,15 +881,15 @@ class CSVDingsApp(tk.Tk):
 
     def _render_data_rows(self) -> None:
         self.data_tree.delete(*self.data_tree.get_children())
-        active_sources = [c.source for c in self.columns if c.enabled and not c.missing]
+        active_cols = [c for c in self.columns if c.enabled and (not c.missing or c.blank)]
         for idx in self.filtered_indices:
             rec = self.rows[idx]
             mark = "☑" if idx in self.checked_indices else "☐"
-            vals = [mark] + [rec.get(src, "") for src in active_sources]
+            vals = [mark] + [("" if c.blank else rec.get(c.source, "")) for c in active_cols]
             self.data_tree.insert("", tk.END, iid=str(idx), values=vals)
         self.v_summary.set(
             f"{len(self.checked_indices)} markiert von {len(self.rows)} Zeilen · "
-            f"{len(active_sources)} Export-Spalten"
+            f"{len(active_cols)} Export-Spalten"
         )
 
     def _on_data_tree_click(self, event: tk.Event) -> None:
@@ -951,7 +995,10 @@ class CSVDingsApp(tk.Tk):
             seen: set[str] = set()
             missing_count = 0
             for tc in tpl_cols:
-                if tc.source in self.headers and tc.source not in seen:
+                if tc.blank:
+                    tc.missing = False
+                    ordered.append(tc)
+                elif tc.source in self.headers and tc.source not in seen:
                     tc.missing = False
                     ordered.append(tc)
                     seen.add(tc.source)
@@ -984,7 +1031,7 @@ class CSVDingsApp(tk.Tk):
         self.v_status.set(f"Vorlage „{name}“ gelöscht.")
 
     def _export_csv(self) -> None:
-        active_cols = [c for c in self.columns if c.enabled and not c.missing]
+        active_cols = [c for c in self.columns if c.enabled and (not c.missing or c.blank)]
         if not active_cols:
             messagebox.showwarning("Export", "Bitte mindestens eine Export-Spalte aktivieren.", parent=self)
             return
@@ -1015,7 +1062,7 @@ class CSVDingsApp(tk.Tk):
                     writer.writerow([c.alias for c in active_cols])
                 for idx in indices:
                     rec = self.rows[idx]
-                    writer.writerow([rec.get(c.source, "") for c in active_cols])
+                    writer.writerow([("" if c.blank else rec.get(c.source, "")) for c in active_cols])
         except UnicodeEncodeError as exc:
             msg = (
                 f"Die Codierung „{enc}“ kann nicht alle Zeichen exportieren:\n{exc}\n\n"
