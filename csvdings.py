@@ -1030,6 +1030,22 @@ class CSVDingsApp(tk.Tk):
         self._refresh_template_combo()
         self.v_status.set(f"Vorlage „{name}“ gelöscht.")
 
+    @staticmethod
+    def _write_csv_rows(
+        target_path: Path,
+        headers: list[str],
+        rows_to_write: list[list[str]],
+        delimiter: str,
+        encoding: str,
+        include_header: bool,
+    ) -> None:
+        with target_path.open("w", encoding=encoding, newline="") as f:
+            writer = csv.writer(f, delimiter=delimiter, quoting=csv.QUOTE_MINIMAL)
+            if include_header:
+                writer.writerow(headers)
+            for row in rows_to_write:
+                writer.writerow(row)
+
     def _export_csv(self) -> None:
         active_cols = [c for c in self.columns if c.enabled and (not c.missing or c.blank)]
         if not active_cols:
@@ -1054,25 +1070,30 @@ class CSVDingsApp(tk.Tk):
         target_path = Path(target)
         delim = parse_delimiter_choice(self.v_delimiter.get())
         enc = self.v_encoding.get() or DEFAULT_ENCODING
+        include_header = bool(self.v_header.get())
+        header_row = [c.alias for c in active_cols]
+        data_rows = [
+            [("" if c.blank else self.rows[idx].get(c.source, "")) for c in active_cols]
+            for idx in indices
+        ]
 
         try:
-            with target_path.open("w", encoding=enc, newline="") as f:
-                writer = csv.writer(f, delimiter=delim, quoting=csv.QUOTE_MINIMAL)
-                if self.v_header.get():
-                    writer.writerow([c.alias for c in active_cols])
-                for idx in indices:
-                    rec = self.rows[idx]
-                    writer.writerow([("" if c.blank else rec.get(c.source, "")) for c in active_cols])
+            self._write_csv_rows(target_path, header_row, data_rows, delim, enc, include_header)
         except UnicodeEncodeError as exc:
             msg = (
                 f"Die Codierung „{enc}“ kann nicht alle Zeichen exportieren:\n{exc}\n\n"
                 "Soll stattdessen „utf-8-sig“ verwendet werden?"
             )
-            if messagebox.askyesno("Codierungsfehler", msg, parent=self):
-                self.v_encoding.set("utf-8-sig")
-                self._update_deviation_borders()
-                self._export_csv()
-            return
+            if not messagebox.askyesno("Codierungsfehler", msg, parent=self):
+                return
+            enc = "utf-8-sig"
+            self.v_encoding.set(enc)
+            self._update_deviation_borders()
+            try:
+                self._write_csv_rows(target_path, header_row, data_rows, delim, enc, include_header)
+            except Exception as retry_exc:
+                messagebox.showerror("Export-Fehler", str(retry_exc), parent=self)
+                return
         except Exception as exc:
             messagebox.showerror("Export-Fehler", str(exc), parent=self)
             return
