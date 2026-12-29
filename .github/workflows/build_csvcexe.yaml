@@ -1,0 +1,47 @@
+name: Build CSVDings EXE
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+    inputs:
+      console_mode:
+        description: "Konsolenfenster für Diagnose aktivieren (true/false)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: PyInstaller installieren
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Syntax-Check
+        run: python -m py_compile csvdings.py
+
+      - name: Single-File EXE bauen
+        shell: pwsh
+        run: |
+          $modeFlag = if ("${{ inputs.console_mode }}" -eq "true") { "--console" } else { "--windowed" }
+          python -m PyInstaller --onefile $modeFlag --clean --noconfirm --name CSVDings csvdings.py
+
+      - name: EXE als Artifact hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: CSVDings-Windows-EXE
+          path: dist/CSVDings.exe
